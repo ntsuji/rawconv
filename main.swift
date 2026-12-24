@@ -35,7 +35,7 @@ struct KneeParameters {
 }
 
 let extendedDynamicRangeAmount = Float(2)  // 0..2
-let epsilon = 0.001
+let minValidValue = 0.001
 let gray = 0.18
 let binCount = 2048  // max
 
@@ -111,13 +111,13 @@ func exposureCompensation(
 let distanceKernel: CIColorKernel = {
     let kernelString: String = """
         float getDistance(const vec3 pixel) {
-            const float epsilon = 0.001;  // minimum valid value
+            const float minValidValue = 0.001;
 
             const float pixelMax = max(pixel.r, max(pixel.g, pixel.b));
             const float pixelMin = min(pixel.r, min(pixel.g, pixel.b));
-            const float safeDenominator = max(epsilon, pixelMax);
+            const float safeDenominator = max(minValidValue, pixelMax);
             const float distance = (pixelMax - pixelMin) / safeDenominator;
-            return distance * step(epsilon, pixelMax);
+            return distance * step(minValidValue, pixelMax);
         }
 
         kernel vec4 extract(const __sample s) {
@@ -172,7 +172,7 @@ func getGamutClipParameters(image: CIImage) -> GamutClipParameters {
         colorSpace: nil
     )
     let total = getTotal(bitmap: bitmap)
-    let maxPercentile = 1 - epsilon
+    let maxPercentile = 1 - minValidValue
     let iPercentile = getPercentileIndex(
         bitmap: bitmap,
         percentile: total * maxPercentile
@@ -211,8 +211,10 @@ let gamutClipKernel: CIColorKernel = {
 func gamutClip(image: CIImage, parameters: GamutClipParameters) -> CIImage {
     var margin = 0.0
     let maxExcess = parameters.maxDistance - 1
-    if epsilon < maxExcess {
-        margin = epsilon + sqrt(epsilon * epsilon + epsilon * maxExcess)
+    if minValidValue < maxExcess {
+        margin =
+            minValidValue
+            + sqrt(minValidValue * minValidValue + minValidValue * maxExcess)
     }
     return gamutClipKernel.apply(
         extent: image.extent,
@@ -325,7 +327,7 @@ func getKneeParameters(image: CIImage) -> KneeParameters {
     filter.count = binCount
     var bitmap = [SIMD4<Float>](repeating: .zero, count: binCount)
 
-    let maxPercentile = 1 - epsilon
+    let maxPercentile = 1 - minValidValue
     var sdrRatio = 0.0
     var xMax = exp2(Double(maxEv))
     for ev in 0..<maxEv {
@@ -428,7 +430,7 @@ let kneeKernel: CIColorKernel = {
 func toneMapKnee(image: CIImage, parameters: KneeParameters) -> CIImage {
     let knee = parameters.knee
     let xMax = parameters.xMax
-    if 1 - epsilon <= knee || xMax <= 1 + epsilon { return image }
+    if 1 - minValidValue <= knee || xMax <= 1 + minValidValue { return image }
 
     let log2Knee = log2(knee)
     let a = (1 - knee) / (log2(xMax) - log2Knee)
