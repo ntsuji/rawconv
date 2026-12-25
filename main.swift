@@ -137,12 +137,17 @@ func getTotal(bitmap: [SIMD4<Float>]) -> Double {
     return total
 }
 
-func getPercentileIndex(bitmap: [SIMD4<Float>], percentile: Double) -> Int {
+func getPercentileIndex(
+    bitmap: [SIMD4<Float>],
+    total: Double,
+    percentile: Double
+) -> Int {
+    let percentileNormalized = percentile * total
     var sum = 0.0
     var index = 0
     for i in bitmap.indices {
         sum += Double(bitmap[i].x)
-        if percentile <= sum {
+        if percentileNormalized <= sum {
             index = i
             break
         }
@@ -175,10 +180,11 @@ func getGamutClipParameters(image: CIImage) -> GamutClipParameters {
     let maxPercentile = 1 - minValidValue
     let iPercentile = getPercentileIndex(
         bitmap: bitmap,
-        percentile: total * maxPercentile
+        total: total,
+        percentile: maxPercentile
     )
 
-    let maxDistance = 2 * Double(iPercentile) / Double(binCount - 1)
+    let maxDistance = 2 * Double(iPercentile) / Double(bitmap.indices.last!)
     return GamutClipParameters(maxDistance: maxDistance)
 }
 
@@ -213,8 +219,8 @@ func gamutClip(image: CIImage, parameters: GamutClipParameters) -> CIImage {
     let maxExcess = parameters.maxDistance - 1
     if minValidValue < maxExcess {
         margin =
-            minValidValue
-            + sqrt(minValidValue * minValidValue + minValidValue * maxExcess)
+            sqrt(minValidValue * minValidValue + minValidValue * maxExcess)
+            + minValidValue
     }
     return gamutClipKernel.apply(
         extent: image.extent,
@@ -232,9 +238,8 @@ let maxKernel: CIColorKernel = {
     return CIColorKernel(source: kernelString)!
 }()
 
-func getFirstRatio(bitmap: [SIMD4<Float>], total: Double) -> Double {
-    let pixel = bitmap.first!
-    return Double(pixel.x) / total
+func getBinRatio(bin: SIMD4<Float>, total: Double) -> Double {
+    return Double(bin.x) / total
 }
 
 func getToeParameters(image: CIImage) -> ToeParameters {
@@ -299,7 +304,7 @@ let toeKernel: CIColorKernel = {
 }()
 
 func toneMapToe(image: CIImage, parameters: ToeParameters) -> CIImage {
-    let toe = gray * exp2(-0)  // -0 EV
+    let toe = gray * exp2(-0)
 
     let inverseToe = 1 / toe
     return toeKernel.apply(
@@ -317,8 +322,8 @@ func getValueFromIndex(i: Int, iMax: Int, maxStop: Double, minStop: Double)
 }
 
 func getKneeParameters(image: CIImage) -> KneeParameters {
-    let maxEv = 7  // +7 EV == 128 > 10,000 nits
-    let minX0 = gray * exp2(0)  // +0 EV
+    let stopLimit = 7  // +7 Stop == 128 > 10,000 nits
+    let minX0 = gray * exp2(0)
 
     let filter = CIFilter.areaLogarithmicHistogram()
     filter.inputImage = image
@@ -329,9 +334,9 @@ func getKneeParameters(image: CIImage) -> KneeParameters {
 
     let maxPercentile = 1 - minValidValue
     var sdrRatio = 0.0
-    var xMax = exp2(Double(maxEv))
-    for ev in 0..<maxEv {
-        let minStop = Double(ev)
+    var xMax = exp2(Double(stopLimit))
+    for stop in 0..<stopLimit {
+        let minStop = Double(stop)
         let maxStop = minStop + 1
         filter.minimumStop = Float(minStop)
         filter.maximumStop = Float(maxStop)
@@ -346,15 +351,16 @@ func getKneeParameters(image: CIImage) -> KneeParameters {
         )
         let total = getTotal(bitmap: bitmap)
 
-        if ev == 0 {
-            sdrRatio = getFirstRatio(bitmap: bitmap, total: total)
+        if stop == 0 {
+            sdrRatio = getBinRatio(bin: bitmap.first!, total: total)
         }
 
         let iPercentile = getPercentileIndex(
             bitmap: bitmap,
-            percentile: total * maxPercentile
+            total: total,
+            percentile: maxPercentile
         )
-        let iMax = binCount - 1
+        let iMax = bitmap.indices.last!
         if iPercentile < iMax {
             xMax = getValueFromIndex(
                 i: iPercentile,
@@ -366,7 +372,7 @@ func getKneeParameters(image: CIImage) -> KneeParameters {
         }
     }
 
-    let minKnee = (1 - minX0) / 3 + minX0
+    let minKnee = minX0 + (1 - minX0) / 3
     let knee = max(minKnee, sdrRatio)
     return KneeParameters(knee: knee, xMax: xMax)
 }
