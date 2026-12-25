@@ -243,15 +243,16 @@ func getBinRatio(bin: SIMD4<Float>, total: Double) -> Double {
 }
 
 func getToeParameters(image: CIImage) -> ToeParameters {
-    let shadowPoint = gray * exp2(-2)  // -2 EV
+    let midShadowMin = gray * exp2(-3)
+    let midShadowMax = gray * exp2(-1)
 
     let filter = CIFilter.areaLogarithmicHistogram()
     filter.inputImage = image
     filter.extent = image.extent
     filter.scale = 1
     filter.count = binCount
-    let minStop = log2(shadowPoint)
-    let maxStop = minStop + 1
+    let minStop = log2(midShadowMin)
+    let maxStop = log2(midShadowMax)
     filter.minimumStop = Float(minStop)
     filter.maximumStop = Float(maxStop)
     let outputImage = filter.outputImage!
@@ -266,9 +267,13 @@ func getToeParameters(image: CIImage) -> ToeParameters {
         colorSpace: nil
     )
     let total = getTotal(bitmap: bitmap)
-    let shadowRatio = getFirstRatio(bitmap: bitmap, total: total)
+    let lessThanMin = getBinRatio(bin: bitmap.first!, total: total)
+    let moreThanMax = getBinRatio(bin: bitmap.last!, total: total)
 
-    let exponentC = 2 - shadowRatio  // 1...2
+    let lessThanMax = 1 - moreThanMax
+    let midShadowRatio = lessThanMax - lessThanMin
+    let moreThanMin = 1 - lessThanMin
+    let exponentC = 1 + midShadowRatio * moreThanMin  // 1...2
     return ToeParameters(exponentC: exponentC)
 }
 
